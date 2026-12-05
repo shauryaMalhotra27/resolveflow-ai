@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "outDir": "./dist",
+    "module": "commonjs"
+  },
+  "collection": "@nestjs/schematics",
+  "sourceRoot": "src",
+  "compilerOptionsExtra": {}
+}

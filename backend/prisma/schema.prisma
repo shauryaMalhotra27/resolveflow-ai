@@ -1,0 +1,373 @@
+generator client {
+  provider   = "prisma-client"
+  output     = "../generated/prisma"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  ADMIN
+  SUPERVISOR
+  AGENT
+  END_USER
+}
+
+enum CustomerTier {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum TicketChannel {
+  WIDGET
+  EMAIL
+  PORTAL
+  API
+}
+
+enum TicketStatus {
+  OPEN
+  AI_TRIAGED
+  IN_PROGRESS
+  WAITING_CUSTOMER
+  ESCALATED
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TicketCategory {
+  BILLING
+  TECHNICAL
+  ACCOUNT
+  BUG_REPORT
+  FEATURE_REQUEST
+  SECURITY
+  GENERAL
+}
+
+enum SentimentType {
+  POSITIVE
+  NEUTRAL
+  FRUSTRATED
+  ANGRY
+}
+
+enum MessageSenderType {
+  CUSTOMER
+  AGENT
+  AI_DRAFT
+  AI_AUTO
+  SYSTEM
+}
+
+enum AiDraftStatus {
+  PENDING_REVIEW
+  APPROVED
+  EDITED_AND_SENT
+  REJECTED
+}
+
+enum KbArticleStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AiTaskType {
+  TRIAGE
+  REPLY_DRAFT
+  SUMMARY
+  SENTIMENT
+}
+
+enum SlaBreachType {
+  FIRST_RESPONSE
+  RESOLUTION
+}
+
+model Organization {
+  id                    String   @id @default(uuid())
+  name                  String
+  slug                  String   @unique
+  widgetKey             String   @unique
+  supportEmail          String   @unique
+  ticketSeq             Int      @default(1000)
+  aiAutoTriageEnabled   Boolean  @default(true)
+  aiConfidenceThreshold Float    @default(0.72)
+  allowedOrigins        String[] @default([])
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  users             User[]
+  customers         Customer[]
+  slaPolicies       SlaPolicy[]
+  tickets           Ticket[]
+  kbCategories      KbCategory[]
+  kbArticles        KbArticle[]
+  aiInteractionLogs AiInteractionLog[]
+  csatRatings       CsatRating[]
+  slaBreachEvents   SlaBreachEvent[]
+  auditLogs         AuditLog[]
+}
+
+model User {
+  id                   String    @id @default(uuid())
+  organizationId       String
+  email                String
+  passwordHash         String
+  fullName             String
+  role                 UserRole  @default(AGENT)
+  isOnline             Boolean   @default(false)
+  maxConcurrentTickets Int       @default(15)
+  lastSeenAt           DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignedTickets Ticket[]       @relation("TicketAssignee")
+  sentMessages    TicketMessage[]
+  authoredKb      KbArticle[]
+  csatRatings     CsatRating[]
+  refreshTokens   RefreshToken[]
+
+  @@unique([organizationId, email])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Customer {
+  id             String       @id @default(uuid())
+  organizationId String
+  email          String
+  name           String
+  company        String?
+  tier           CustomerTier @default(FREE)
+  metadata       Json         @default("{}")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tickets      Ticket[]
+  messages     TicketMessage[]
+  csatRatings  CsatRating[]
+
+  @@unique([organizationId, email])
+}
+
+model SlaPolicy {
+  id                   String         @id @default(uuid())
+  organizationId       String
+  name                 String
+  priority             TicketPriority
+  firstResponseMinutes Int
+  resolutionMinutes    Int
+  isDefault            Boolean        @default(false)
+  createdAt            DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tickets      Ticket[]
+
+  @@unique([organizationId, priority])
+}
+
+model Ticket {
+  id                       String         @id @default(uuid())
+  organizationId           String
+  ticketNumber             String
+  subject                  String
+  description              String
+  channel                  TicketChannel  @default(WIDGET)
+  status                   TicketStatus   @default(OPEN)
+  priority                 TicketPriority @default(MEDIUM)
+  category                 TicketCategory @default(GENERAL)
+  sentiment                SentimentType  @default(NEUTRAL)
+  aiSummary                String?
+  aiConfidence             Float?
+  requiresHumanApproval    Boolean        @default(false)
+  escalationReason         String?
+  customerId               String
+  assigneeId               String?
+  slaPolicyId              String?
+  firstResponseDueAt       DateTime?
+  firstRespondedAt         DateTime?
+  resolutionDueAt          DateTime?
+  resolvedAt               DateTime?
+  slaFirstResponseBreached Boolean        @default(false)
+  slaResolutionBreached    Boolean        @default(false)
+  tags                     String[]       @default([])
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer          Customer           @relation(fields: [customerId], references: [id])
+  assignee          User?              @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  slaPolicy         SlaPolicy?         @relation(fields: [slaPolicyId], references: [id])
+  messages          TicketMessage[]
+  attachments       Attachment[]
+  aiInteractionLogs AiInteractionLog[]
+  slaBreachEvents   SlaBreachEvent[]
+  csatRating        CsatRating?
+
+  @@unique([organizationId, ticketNumber])
+  @@index([organizationId, status, priority, createdAt(sort: Desc)])
+  @@index([organizationId, assigneeId, status])
+}
+
+model TicketMessage {
+  id                String            @id @default(uuid())
+  ticketId          String
+  senderType        MessageSenderType
+  senderUserId      String?
+  senderCustomerId  String?
+  body              String
+  isInternalNote    Boolean           @default(false)
+  aiDraftStatus     AiDraftStatus?
+  citedArticleIds   String[]          @default([])
+  externalMessageId String?
+  createdAt         DateTime          @default(now())
+
+  ticket         Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderUser     User?        @relation(fields: [senderUserId], references: [id])
+  senderCustomer Customer?    @relation(fields: [senderCustomerId], references: [id])
+  attachments    Attachment[]
+
+  @@index([ticketId, createdAt])
+}
+
+model Attachment {
+  id              String   @id @default(uuid())
+  organizationId  String
+  ticketId        String
+  messageId       String?
+  fileName        String
+  mimeType        String
+  sizeBytes       Int
+  storageProvider String   @default("LOCAL")
+  storageKey      String
+  createdAt       DateTime @default(now())
+
+  ticket  Ticket         @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  message TicketMessage? @relation(fields: [messageId], references: [id])
+}
+
+model KbCategory {
+  id             String @id @default(uuid())
+  organizationId String
+  name           String
+  slug           String
+  description    String @default("")
+  sortOrder      Int    @default(0)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  articles     KbArticle[]
+
+  @@unique([organizationId, slug])
+}
+
+model KbArticle {
+  id              String          @id @default(uuid())
+  organizationId  String
+  categoryId      String
+  title           String
+  slug            String
+  contentMarkdown String
+  summary         String          @default("")
+  keywords        String[]        @default([])
+  status          KbArticleStatus @default(DRAFT)
+  viewCount       Int             @default(0)
+  helpfulCount    Int             @default(0)
+  authorId        String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category     KbCategory   @relation(fields: [categoryId], references: [id])
+  author       User?        @relation(fields: [authorId], references: [id])
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, status, updatedAt(sort: Desc)])
+}
+
+model AiInteractionLog {
+  id               String     @id @default(uuid())
+  organizationId   String
+  ticketId         String?
+  taskType         AiTaskType
+  provider         String
+  model            String
+  promptVersion    String
+  inputTokens      Int        @default(0)
+  outputTokens     Int        @default(0)
+  estimatedCostUsd Float      @default(0)
+  latencyMs        Int        @default(0)
+  confidence       Float      @default(0)
+  structuredOutput Json       @default("{}")
+  citationsVerified Boolean   @default(true)
+  hallucinationFlag Boolean   @default(false)
+  createdAt        DateTime   @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ticket       Ticket?      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model CsatRating {
+  id             String   @id @default(uuid())
+  organizationId String
+  ticketId       String   @unique
+  customerId     String
+  agentId        String?
+  score          Int
+  comment        String?
+  tokenHash      String   @unique
+  submittedAt    DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ticket       Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id])
+  agent        User?        @relation(fields: [agentId], references: [id])
+}
+
+model SlaBreachEvent {
+  id             String        @id @default(uuid())
+  organizationId String
+  ticketId       String
+  breachType     SlaBreachType
+  dueAt          DateTime
+  breachedAt     DateTime      @default(now())
+  acknowledgedAt DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ticket       Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id             String   @id @default(uuid())
+  organizationId String
+  actorId        String?
+  action         String
+  resourceType   String
+  resourceId     String
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
